@@ -1,0 +1,79 @@
+import shutil
+
+import pytest
+
+from dqa.renderers import clean_code, render
+from dqa.schemas import DiagramQA
+from dqa.seeds import build_seeds
+from dqa.steps import mark_duplicates
+
+mmdc = pytest.mark.skipif(not shutil.which("mmdc"), reason="mmdc not installed")
+dot = pytest.mark.skipif(not shutil.which("dot"), reason="graphviz not installed")
+
+
+def test_clean_code_strips_fences():
+    assert clean_code("```mermaid\nflowchart TD\nA-->B\n```") == "flowchart TD\nA-->B"
+    assert clean_code("  flowchart TD\nA-->B ") == "flowchart TD\nA-->B"
+
+
+@mmdc
+def test_mermaid_good_and_bad(tmp_path):
+    assert render("mermaid", 'flowchart TD\nA["Start"] --> B{"Ok?"}', tmp_path).ok
+    bad = render("mermaid", "flowchart TD\nA[[[ --> ", tmp_path)
+    assert not bad.ok and bad.error
+
+
+@dot
+def test_graphviz_good_and_bad(tmp_path):
+    assert render("graphviz", "digraph G { a -> b }", tmp_path).ok
+    assert not render("graphviz", "digraph G { a -> ", tmp_path).ok
+
+
+def test_schema_roundtrip():
+    s = DiagramQA(question="q", answer="a", explanation="e", title="t", code="flowchart TD\nA-->B")
+    assert DiagramQA.model_validate_json(s.model_dump_json()) == s
+
+
+def test_seeds_unique_and_limited():
+    rows = build_seeds(10, ["flowchart"])
+    assert len(rows) == 10 and all(r["diagram_type"] == "flowchart" for r in rows)
+    assert len({tuple(r.values()) for r in rows}) == 10
+
+
+def test_dedup_exact_and_embedding():
+    rows = [{"code": "A --> B"}, {"code": "a  -->   b"}, {"code": "X --> Y"}, {"code": "P --> Q"}]
+    vecs = [[1, 0], [1, 0], [0, 1], [0.01, 1]]
+    mark_duplicates(rows, vecs, 0.95)
+    assert [r["duplicate_of"] for r in rows] == [None, 0, None, 2]
+
+
+def test_repair_mermaid_quotes_special_labels():
+    from dqa.renderers import repair_mermaid
+    src = 'flowchart TD\nA[Start] --> C[mid = (low + high)/2]\nC --> D{Done?}\nE["ok (x)"]'
+    out = repair_mermaid(src)
+    assert 'C["mid = (low + high)/2"]' in out and "A[Start]" in out and 'E["ok (x)"]' in out
+
+
+@mmdc
+def test_render_auto_repairs(tmp_path):
+    r = render("mermaid", "flowchart TD\nA[f(x) = 2^N] --> B[done]", tmp_path)
+    assert r.ok and r.repaired_code
+
+
+@mmdc
+def test_render_repairs_nested_brackets(tmp_path):
+    code = "flowchart TD\nB -- Yes --> C[mid = (low + high) / 2];\nC --> D{Array[mid] == target?};"
+    r = render("mermaid", code, tmp_path)
+    assert r.ok and 'D{"Array[mid] == target?"}' in r.repaired_code
+
+
+def test_student_seeds_cover_subjects():
+    rows = build_seeds(audiences=["student"])
+    assert {r["subject"] for r in rows} >= {"science", "mathematics", "history", "geography"}
+    assert {"mindmap", "timeline"} <= {r["diagram_type"] for r in rows}
+
+
+@mmdc
+def test_mindmap_and_timeline_render(tmp_path):
+    assert render("mermaid", "mindmap\n  root((Matter))\n    Solid\n    Liquid\n    Gas", tmp_path).ok
+    assert render("mermaid", "timeline\n    title Space\n    1957 : Sputnik\n    1969 : Moon landing", tmp_path).ok

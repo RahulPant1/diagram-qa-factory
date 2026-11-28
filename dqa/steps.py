@@ -1,0 +1,166 @@
+"""Custom distilabel steps: generate+render with error-feedback retries, judge, dedup."""
+
+import math
+import re
+from typing import TYPE_CHECKING
+
+from distilabel.steps import GlobalStep, Step, StepInput
+
+from . import llm
+from .prompts import FIX, generate_prompt, judge_prompt
+from .renderers import clean_code, render
+from .schemas import ENGINE_FOR, DiagramQA, Verdict
+
+if TYPE_CHECKING:
+    from distilabel.typing import StepOutput
+
+
+class GenerateAndRender(Step):
+    """Gemma writes the JSON spec; the renderer validates it; errors are fed back."""
+
+    model: str = "gemma4:e4b-it-q4_K_M"
+    out_dir: str = "data/renders"
+    max_retries: int = 2
+    temperature: float = 0.7
+
+    @property
+    def inputs(self) -> list[str]:
+        return ["topic", "diagram_type", "difficulty"]
+
+    @property
+    def outputs(self) -> list[str]:
+        return ["question", "answer", "explanation", "title", "engine", "code",
+                "render_ok", "render_path", "render_error", "attempts", "generator",
+                "auto_repaired"]
+
+    def _one(self, row: dict) -> dict:
+        engine = ENGINE_FOR[row["diagram_type"]]
+        messages = [{"role": "user", "content": generate_prompt(row, engine)}]
+        out = {"engine": engine, "generator": self.model, "question": None, "answer": None,
+               "explanation": None, "title": None, "code": None,
+               "render_ok": False, "render_path": None, "render_error": None,
+               "auto_repaired": False}
+        for attempt in range(1, self.max_retries + 2):
+            out["attempts"] = attempt
+            try:
+                spec, raw, err = llm.structured(self.model, messages, DiagramQA, self.temperature)
+            except Exception as exc:  # connection errors etc.
+                out["render_error"] = f"llm error: {exc}"
+                return out
+            if spec is None:
+                out["render_error"] = err
+                messages += [{"role": "assistant", "content": raw},
+                             {"role": "user", "content": f"That was not valid: {err}. Return valid JSON."}]
+                continue
+            spec.code = clean_code(spec.code)
+            out.update(spec.model_dump())
+            res = render(engine, spec.code, self.out_dir)
+            if res.repaired_code:
+                out["code"] = res.repaired_code
+            out.update(render_ok=res.ok, render_path=res.path, render_error=res.error,
+                       auto_repaired=bool(res.repaired_code))
+            if res.ok or "not installed" in (res.error or ""):
+                return out
+            messages += [{"role": "assistant", "content": raw},
+                         {"role": "user", "content": FIX.format(error=res.error, code=spec.code)}]
+        return out
+
+    def process(self, inputs: StepInput) -> "StepOutput":
+        for row in inputs:
+            row.update(self._one(row))
+        yield inputs
+
+
+class JudgeConsistency(Step):
+    """LLM checks that question, answer and diagram agree. Skips unrendered rows."""
+
+    model: str = "gemma4:e4b-it-q4_K_M"
+    min_score: int = 4
+
+    @property
+    def inputs(self) -> list[str]:
+        return ["question", "answer", "explanation", "engine", "code", "render_ok"]
+
+    @property
+    def outputs(self) -> list[str]:
+        return ["judge_ok", "judge_score", "judge_reason", "judge_model"]
+
+    def process(self, inputs: StepInput) -> "StepOutput":
+        for row in inputs:
+            row.update(judge_ok=False, judge_score=None, judge_reason=None, judge_model=self.model)
+            if not row["render_ok"]:
+                continue
+            try:
+                v, _, err = llm.structured(
+                    self.model, [{"role": "user", "content": judge_prompt(row)}], Verdict, 0.0)
+            except Exception as exc:
+                row["judge_reason"] = f"llm error: {exc}"
+                continue
+            if v is None:
+                row["judge_reason"] = err
+                continue
+            row.update(judge_ok=not v.problems, judge_score=v.score,
+                       judge_reason=((", ".join(v.problems) + ": " if v.problems else "") + v.reason)[:400])
+        yield inputs
+
+
+def normalize_code(code: str | None) -> str:
+    return re.sub(r"\s+", " ", (code or "").lower()).strip()
+
+
+def _cos(a: list[float], b: list[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b))
+    na, nb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if na and nb else 0.0
+
+
+def mark_duplicates(rows: list[dict], vectors: list[list[float]] | None, threshold: float) -> None:
+    """Sets duplicate_of on each row (index of the earlier row it repeats, or None)."""
+    seen_code: dict[str, int] = {}
+    kept: list[int] = []
+    for i, row in enumerate(rows):
+        row["duplicate_of"] = None
+        key = normalize_code(row.get("code"))
+        if key and key in seen_code:
+            row["duplicate_of"] = seen_code[key]
+            continue
+        if vectors is not None and vectors[i] is not None:
+            for j in kept:
+                if vectors[j] is not None and _cos(vectors[i], vectors[j]) >= threshold:
+                    row["duplicate_of"] = j
+                    break
+        if row["duplicate_of"] is None:
+            kept.append(i)
+            if key:
+                seen_code[key] = i
+
+
+class EmbeddingDedup(GlobalStep):
+    """Marks near-duplicate questions (cosine on embeddings) and exact duplicate diagrams."""
+
+    embed_model: str = "nomic-embed-text"
+    threshold: float = 0.92
+
+    @property
+    def inputs(self) -> list[str]:
+        return ["question"]
+
+    @property
+    def outputs(self) -> list[str]:
+        return ["duplicate_of", "dedup_method"]
+
+    def process(self, inputs: StepInput) -> "StepOutput":
+        idx = [i for i, r in enumerate(inputs) if r.get("question")]
+        vectors: list | None = None
+        got = llm.embed(self.embed_model, [inputs[i]["question"] for i in idx]) if idx else []
+        if got is not None:
+            vectors = [None] * len(inputs)
+            for i, v in zip(idx, got):
+                vectors[i] = v
+        else:
+            self._logger.warning(f"{self.embed_model} not available; exact-match dedup only")
+        mark_duplicates(inputs, vectors, self.threshold)
+        method = "embedding+exact" if vectors is not None else "exact"
+        for r in inputs:
+            r["dedup_method"] = method
+        yield inputs

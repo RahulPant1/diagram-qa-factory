@@ -1,0 +1,110 @@
+"""CLI: generate a batch, then report / export / build the review page.
+
+  uv run python -m dqa.run generate -n 20
+  uv run python -m dqa.run report
+  uv run python -m dqa.run export
+"""
+
+import argparse
+import collections
+import datetime as dt
+from pathlib import Path
+
+DATA = Path("data")
+DB = DATA / "samples.db"
+
+
+def generate(args) -> None:
+    from distilabel.pipeline import Pipeline
+    from distilabel.steps import LoadDataFromDicts
+
+    from . import store
+    from .seeds import build_seeds
+    from .steps import EmbeddingDedup, GenerateAndRender, JudgeConsistency
+
+    seeds = build_seeds(args.n, args.types, args.seed, args.audience)
+    run = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    with Pipeline(name="diagram-qa", cache_dir=str(DATA / "cache")) as pipe:
+        load = LoadDataFromDicts(data=seeds, batch_size=4)
+        gen = GenerateAndRender(model=args.model, out_dir=str((DATA / "renders").resolve()),
+                                max_retries=args.retries, input_batch_size=4)
+        judge = JudgeConsistency(model=args.judge_model or args.model, input_batch_size=4)
+        dedup = EmbeddingDedup(embed_model=args.embed_model)
+        load >> gen >> judge >> dedup
+    distiset = pipe.run(use_cache=not args.no_cache)
+    rows = distiset["default"]["train"].to_list()
+    con = store.connect(DB)
+    store.insert(con, run, rows)
+    distiset.save_to_disk(str(DATA / "distisets" / run))
+    print(f"run {run}: stored {len(rows)} rows")
+    report(args, run=run)
+
+
+def report(args, run: str | None = None) -> None:
+    from . import store
+
+    con = store.connect(DB)
+    run = run or getattr(args, "run", None)
+    q = "SELECT * FROM samples" + (" WHERE run=?" if run else "")
+    rows = [dict(r) for r in con.execute(q, (run,) if run else ())]
+    by = collections.defaultdict(list)
+    for r in rows:
+        by[r["diagram_type"]].append(r)
+    print(f"\n{'type':16}{'n':>4}{'render':>9}{'1st try':>9}{'judge':>8}{'unique':>8}{'final':>7}")
+    for t, rs in sorted(by.items()):
+        n = len(rs)
+        ok = [r for r in rs if r["render_ok"]]
+        first = sum(1 for r in ok if r["attempts"] == 1)
+        jd = [r for r in ok if r["judge_ok"]]
+        final = [r for r in jd if r["duplicate_of"] is None]
+        print(f"{t:16}{n:>4}{len(ok)/n:>9.0%}{first/n:>9.0%}{len(jd)/n:>8.0%}"
+              f"{(n - sum(r['duplicate_of'] is not None for r in rs))/n:>8.0%}{len(final):>7}")
+    errs = collections.Counter((r["render_error"] or "").splitlines()[0][:70]
+                               for r in rows if not r["render_ok"])
+    if errs:
+        print("\ntop render errors:")
+        for e, c in errs.most_common(5):
+            print(f"  {c:>3}  {e}")
+    out = store.gallery(rows, DATA / "review.html")
+    print(f"\nreview page: {out.resolve()}")
+
+
+def export(args) -> None:
+    from . import store
+
+    con = store.connect(DB)
+    rows = store.accepted(con, include_pending=not args.accepted_only)
+    for p in store.export(rows, DATA / "export"):
+        print(p.resolve())
+    print(f"{len(rows)} samples exported")
+
+
+def main() -> None:
+    from .seeds import DIAGRAM_TYPES
+
+    ap = argparse.ArgumentParser(prog="dqa")
+    sub = ap.add_subparsers(required=True)
+    g = sub.add_parser("generate")
+    g.add_argument("-n", type=int, default=20)
+    g.add_argument("--types", nargs="*", choices=DIAGRAM_TYPES)
+    g.add_argument("--audience", nargs="*", choices=["engineer", "student"])
+    g.add_argument("--model", default="gemma4:e4b-it-q4_K_M")
+    g.add_argument("--judge-model", default=None, help="defaults to --model; a stronger model is better")
+    g.add_argument("--embed-model", default="nomic-embed-text")
+    g.add_argument("--retries", type=int, default=2)
+    g.add_argument("--seed", type=int, default=0)
+    g.add_argument("--no-cache", action="store_true")
+    g.set_defaults(fn=generate)
+    r = sub.add_parser("report")
+    r.add_argument("--run")
+    r.set_defaults(fn=report)
+    e = sub.add_parser("export")
+    e.add_argument("--accepted-only", action="store_true")
+    e.set_defaults(fn=export)
+    args = ap.parse_args()
+    DATA.mkdir(exist_ok=True)
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()
