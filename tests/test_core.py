@@ -214,3 +214,9 @@ def test_bench_run_sends_in_chunks_and_grades(tmp_path, monkeypatch):
     assert bench_run.collect(con, items, "gw", log=lambda *_: None) == {"graded": 5, "failed": 0, "still_running": 0}
     acc = bench_run.report(con, items, log=lambda *_: None)
     assert acc[("m", "image", "all")] == [3, 5]
+
+
+def test_bench_skips_ambiguous_labels():
+    from dqa import bench
+    mm = "mindmap\n  root((R))\n    X\n      same\n    Y\n      same\n    Z\n      z1\n"
+    assert all('"same"' not in q for q, _, _ in bench.mindmap_questions(mm))

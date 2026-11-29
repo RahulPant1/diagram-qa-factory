@@ -90,8 +90,11 @@ def graph_questions(labels, edges):
     names = {k: v for k, v in labels.items() if v}
     if len(set(names.values())) < 4:
         return out
+    seen = list(names.values())
     for a, b, el in edges:
         if a not in names or b not in names or names[a] == names[b]:
+            continue
+        if seen.count(names[a]) > 1 or seen.count(names[b]) > 1:  # two boxes with the same text: ambiguous
             continue
         if el:
             q = f'In the diagram, where does the "{el}" path from "{names[a]}" lead?'
@@ -156,8 +159,9 @@ def mindmap_questions(code: str):
             out.append((t, current))
     if len(set(branches)) < 3:
         return []
+    leaves = [leaf for leaf, _ in out]
     return [(f'In the mind map, which main branch does "{leaf}" belong to?', br,
-             [b for b in branches if b != br]) for leaf, br in out]
+             [b for b in branches if b != br]) for leaf, br in out if leaves.count(leaf) == 1]
 
 
 def timeline_questions(code: str):
