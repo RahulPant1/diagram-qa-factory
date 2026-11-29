@@ -25,6 +25,8 @@ def answer_problem(answer: str | None, code: str | None, style: str | None = Non
         return "the answer is empty"
     if a.lower().startswith(DIAGRAM_STARTS) or (code and a.replace(" ", "") == code.replace(" ", "")):
         return "the answer is diagram code; write the answer in plain sentences"
+    if re.search(r"->>|-->>|-->|\w+\s*->>?\s*\w+\s*:", a):
+        return "the answer uses diagram arrow syntax; write the answer in plain sentences"
     min_words = 1 if (style or "").startswith("exam-style") else 8
     if len(a.split()) < min_words:
         return f"the answer is too short ({len(a.split())} words); answer the full question in sentences"

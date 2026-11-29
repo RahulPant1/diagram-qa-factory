@@ -130,3 +130,9 @@ def test_latex_problem():
     bad = ok.model_copy(update={"answer": "Divide $\\rightarrow$ Multiply", "code": 'A["3 $\\div$ 4"]'})
     assert "answer, code" in latex_problem(bad)
     assert latex_problem(ok.model_copy(update={"explanation": "6 \times 8"})) is not None
+
+
+def test_answer_problem_arrow_syntax():
+    from dqa.steps import answer_problem
+    assert "arrow syntax" in answer_problem("Client ->> LB: GET /resource\nLB ->> A: GET", "x")
+    assert answer_problem("Erosion -> transportation -> deposition happens along the whole river.", "x") is None
