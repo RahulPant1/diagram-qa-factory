@@ -24,6 +24,10 @@ from .bench import grade, prompt_text
 MODES = ("image", "code", "hint", "reason")  # PNG; code as text; PNG + checklist; PNG + checklist + room to reason
 
 
+# Gateway failures that mean "the model never gave an answer"; anything else (memory, timeout) is retried.
+NO_ANSWER = {"thinking_exhausted"}
+
+
 def ensure_table(con) -> None:
     con.execute("""CREATE TABLE IF NOT EXISTS bench_answers (
         item_id TEXT, model TEXT, mode TEXT, batch_id TEXT, request_id TEXT,
@@ -103,7 +107,12 @@ def collect(con, items, gateway, log=print) -> dict:
                     continue
                 secs = (ex.get("execution_ms") or 0) / 1000
                 key = (item_id, model, mode)
-                if ex["status"] == "completed" and item_id in by_id:
+                if ex.get("error_code") in NO_ANSWER:
+                    # A real outcome, not a glitch: the model never answered. Counted wrong, not retried.
+                    con.execute("UPDATE bench_answers SET status='graded', reply='', correct=0, error=?, seconds=?"
+                                " WHERE item_id=? AND model=? AND mode=?", (ex["error_code"], secs, *key))
+                    counts["no_answer"] = counts.get("no_answer", 0) + 1
+                elif ex["status"] == "completed" and item_id in by_id:
                     ok = grade(by_id[item_id], ex.get("response") or "")
                     con.execute("UPDATE bench_answers SET status='graded', reply=?, correct=?, seconds=?"
                                 " WHERE item_id=? AND model=? AND mode=?", (ex["response"], int(ok), secs, *key))
@@ -120,7 +129,8 @@ def collect(con, items, gateway, log=print) -> dict:
 def status(con, items, log=print) -> None:
     ensure_table(con)
     total = len(items)
-    rows = con.execute("SELECT model, mode, status, COUNT(*) FROM bench_answers GROUP BY 1,2,3 ORDER BY 1,2").fetchall()
+    rows = con.execute("SELECT model, mode, CASE WHEN error IS NOT NULL AND status='graded' THEN 'no_answer'"
+                       " ELSE status END, COUNT(*) FROM bench_answers GROUP BY 1,2,3 ORDER BY 1,2").fetchall()
     if not rows:
         log(f"nothing sent yet ({total} items available)")
         return
@@ -129,7 +139,8 @@ def status(con, items, log=print) -> None:
         table[(model, mode)][st] = n
     for (model, mode), c in table.items():
         sent = sum(c.values())
-        log(f"{model:28} {mode:5}  {sent}/{total} sent  graded {c.get('graded', 0)}  "
+        extra = f"  (never answered {c['no_answer']})" if c.get("no_answer") else ""
+        log(f"{model:28} {mode:6}  {sent}/{total} sent  graded {c.get('graded', 0) + c.get('no_answer', 0)}{extra}  "
             f"waiting {c.get('sent', 0)}  failed {c.get('failed', 0)}")
 
 
