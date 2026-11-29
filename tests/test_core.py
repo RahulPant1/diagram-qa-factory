@@ -111,3 +111,12 @@ def test_styles_multiply_seeds_and_exclude_works():
     assert len(rows) > 1000
     used = {seed_key(rows[0])}
     assert seed_key(rows[0]) not in {seed_key(r) for r in build_seeds(exclude=used)}
+
+
+def test_answer_problem():
+    from dqa.steps import answer_problem
+    code = "mindmap\n  root((A))\n    B"
+    assert "diagram code" in answer_problem(code, code)
+    assert "too short" in answer_problem("Solid Liquid Gas", code)
+    assert answer_problem("Nouns", code, "exam-style question with a short, exact answer") is None
+    assert answer_problem("Solids keep their shape because particles are fixed in place.", code) is None

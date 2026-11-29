@@ -15,6 +15,22 @@ if TYPE_CHECKING:
     from distilabel.typing import StepOutput
 
 
+DIAGRAM_STARTS = ("flowchart", "graph ", "sequencediagram", "mindmap", "timeline", "digraph", "```")
+
+
+def answer_problem(answer: str | None, code: str | None, style: str | None = None) -> str | None:
+    """Cheap check for answers that are not real answers (copied code, a bare title, a list of nouns)."""
+    a = (answer or "").strip()
+    if not a:
+        return "the answer is empty"
+    if a.lower().startswith(DIAGRAM_STARTS) or (code and a.replace(" ", "") == code.replace(" ", "")):
+        return "the answer is diagram code; write the answer in plain sentences"
+    min_words = 1 if (style or "").startswith("exam-style") else 8
+    if len(a.split()) < min_words:
+        return f"the answer is too short ({len(a.split())} words); answer the full question in sentences"
+    return None
+
+
 class GenerateAndRender(Step):
     """Gemma writes the JSON spec; the renderer validates it; errors are fed back."""
 
@@ -54,6 +70,11 @@ class GenerateAndRender(Step):
                 continue
             spec.code = clean_code(spec.code)
             out.update(spec.model_dump())
+            if (problem := answer_problem(spec.answer, spec.code, row.get("style"))) is not None:
+                out.update(render_ok=False, render_error=f"bad answer: {problem}")
+                messages += [{"role": "assistant", "content": raw},
+                             {"role": "user", "content": f"Problem: {problem}. Return the full JSON again."}]
+                continue
             res = render(engine, spec.code, self.out_dir)
             if res.repaired_code:
                 out["code"] = res.repaired_code
