@@ -43,3 +43,9 @@ uv run pytest -q
 ```
 
 Only rows that rendered, passed the judge and aren't duplicates are exported. Review status is stored in `samples.review` (`pending` / `accepted` / `rejected`). `export --accepted-only` exports only rows you've accepted.
+
+## Review with Claude Code
+
+In a Claude Code session in this folder, type `/review-batch`. Claude packs the pending samples that passed the
+local judge, reviews them (`ok` / `fix` / `bad`), applies the verdicts (fixed diagrams are re-rendered) and
+re-exports. The steps and checks are in `.claude/skills/review-batch/SKILL.md`.
