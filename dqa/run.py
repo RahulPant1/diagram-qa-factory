@@ -23,7 +23,15 @@ def generate(args) -> None:
     from .steps import EmbeddingDedup, GenerateAndRender, JudgeConsistency
 
     con = store.connect(DB)
-    seeds = build_seeds(args.n, args.types, args.seed, args.audience, exclude=store.used_seeds(con))
+    if args.retry_missing_engine:
+        # Rows that failed only because a renderer wasn't installed: rerun the same seeds.
+        cols = "audience, subject, topic, diagram_type, difficulty, style"
+        where = "render_error LIKE '%not installed%'"
+        seeds = [dict(r) for r in con.execute(f"SELECT {cols} FROM samples WHERE {where}")]
+        con.execute(f"DELETE FROM samples WHERE {where}")
+        con.commit()
+    else:
+        seeds = build_seeds(args.n, args.types, args.seed, args.audience, exclude=store.used_seeds(con))
     print(f"{len(seeds)} new seeds")
     run = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     # Name the pipeline after its seeds and settings: the same batch resumes from cache,
@@ -118,6 +126,8 @@ def main() -> None:
     g.add_argument("--retries", type=int, default=2)
     g.add_argument("--seed", type=int, default=0)
     g.add_argument("--no-cache", action="store_true")
+    g.add_argument("--retry-missing-engine", action="store_true",
+                   help="rerun seeds that failed only because a renderer was not installed")
     g.set_defaults(fn=generate)
     r = sub.add_parser("report")
     r.add_argument("--run")
