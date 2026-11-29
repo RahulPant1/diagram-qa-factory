@@ -266,17 +266,52 @@ def build(con, out_dir: str | Path = "data/bench", per_sample: int = 2, seed: in
     return {"items": len(items), **counts, **by_split}
 
 
-def prompt_text(item: dict, with_code: bool = False) -> str:
+# The same checklist for every diagram, so it says what to look at without giving the answer.
+CHECKLIST = """Check these one by one before answering:
+1. Is every box connected to the rest of the diagram by an arrow?
+2. Is every diamond a real yes/no question, with two labelled exits (for example Yes and No)?
+3. Are the steps in the right order, and do loops go back to the right step?
+4. Is each arrow or message between the right two things?
+5. Are the facts and labels correct for the question?
+6. Are there broken symbols such as $\\rightarrow$ or $\\div$?
+Any one problem means the diagram has a mistake."""
+
+
+def prompt_text(item: dict, with_code: bool = False, hint: bool = False, reason: bool = False) -> str:
     """The text sent with the image (or with the code instead of the image)."""
     body = item["prompt"]
+    if hint and item["task"] == "spot":
+        body = f"{body}\n\n{CHECKLIST}"
     if with_code:
         body = f"Diagram code:\n```\n{item['code']}\n```\n\n{body}"
     opts = "\n".join(f"{l}. {o}" for l, o in zip(LETTERS, item["options"]))
+    if reason:
+        return f"{body}\n\n{opts}\n\nWork through it, then end with a last line of the form 'Answer: <letter>'."
     return f"{body}\n\n{opts}\n\nAnswer with the letter only."
+
+
+FINAL = re.compile(r"(?:FINAL\s+)?ANSWER\s*(?:IS)?\s*[:\-]?\s*[*_(\s]*([A-D])\b")
+
+
+def final_letter(reply: str) -> str | None:
+    """The answer a long, reasoned reply ends on: the last 'Answer: X', else a last line that is only a letter."""
+    text = (reply or "").upper()
+    if found := FINAL.findall(text):
+        return found[-1]
+    for line in reversed([l.strip(" *_.()") for l in text.splitlines() if l.strip()]):
+        if re.fullmatch(r"[A-D]", line):
+            return line
+        break
+    return None
 
 
 def grade(item: dict, reply: str) -> bool:
     text = (reply or "").strip().upper()
+    lead = re.match(r"[*_\s]*([A-D])(?:[.):*]|$|\s+(?:YES|NO)\b)", text)  # "A." / "B)" / "A Yes", not "A diamond"
+    if len(text) > 40 and not lead:  # a reasoned reply: only its final answer counts
+        return final_letter(text) == item["answer"]
+    if lead:
+        return lead.group(1) == item["answer"]
     if item["task"] == "spot" and (yn := re.match(r"\W*(YES|NO)\b", text)):
         return ("A" if yn.group(1) == "YES" else "B") == item["answer"]
     m = re.search(r"\b([A-D])\b", text)

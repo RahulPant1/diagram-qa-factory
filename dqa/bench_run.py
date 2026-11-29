@@ -21,7 +21,7 @@ from pathlib import Path
 
 from .bench import grade, prompt_text
 
-MODES = ("image", "code")  # what the model is shown: the PNG, or the diagram code as text
+MODES = ("image", "code", "hint", "reason")  # PNG; code as text; PNG + checklist; PNG + checklist + room to reason
 
 
 def ensure_table(con) -> None:
@@ -67,8 +67,9 @@ def send(con, items, gateway, model, mode="image", size=50, task=None, split=Non
         return None
     prompts = []
     for it in chosen:
-        p = {"prompt": prompt_text(it, with_code=(mode == "code"))}
-        if mode == "image":
+        p = {"prompt": prompt_text(it, with_code=(mode == "code"), hint=mode in ("hint", "reason"),
+                                reason=(mode == "reason"))}
+        if mode in ("image", "hint", "reason"):
             p["images"] = [base64.b64encode(Path(it["image"]).read_bytes()).decode()]
         prompts.append(p)
     name = f"dqa-bench {model} {mode} {chosen[0]['id']}..{chosen[-1]['id']} ({len(chosen)})"

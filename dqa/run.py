@@ -217,8 +217,8 @@ def main() -> None:
     bs.add_argument("--model", required=True)
     bs.add_argument("--size", type=int, default=50, help="items per gateway batch")
     bs.add_argument("--batches", type=int, default=1, help="send this many batches, one after another")
-    bs.add_argument("--mode", choices=["image", "code"], default="image",
-                    help="show the PNG, or the diagram code as text")
+    bs.add_argument("--mode", choices=["image", "code", "hint", "reason"], default="image",
+                    help="show the PNG, the diagram code as text, or the PNG plus a checklist (spot task)")
     bs.add_argument("--task", choices=["read", "spot"])
     bs.add_argument("--split", choices=["dev", "test"])
     bs.add_argument("--types", nargs="*", choices=DIAGRAM_TYPES)

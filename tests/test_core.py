@@ -220,3 +220,15 @@ def test_bench_skips_ambiguous_labels():
     from dqa import bench
     mm = "mindmap\n  root((R))\n    X\n      same\n    Y\n      same\n    Z\n      z1\n"
     assert all('"same"' not in q for q, _, _ in bench.mindmap_questions(mm))
+
+
+def test_grade_reads_the_final_answer_of_long_replies():
+    from dqa.bench import grade
+    item = {"task": "spot", "answer": "A"}
+    long = "A diamond should have two exits. Box C is not connected, so B is wrong.\n\nAnswer: A"
+    assert grade(item, long)
+    assert not grade(item, "A diamond should have two exits and it does. Everything is fine here.\n\n**Answer: B**")
+    assert not grade(item, "Let's analyze the diagram step by step against the checklist: 1. Is every box")
+    assert grade(item, "Long reasoning that goes on for quite a while about each box.\n**A**")
+    assert grade(item, "A. Yes, it has a mistake.  The flowchart begins with a box that is not connected.")
+    assert not grade({"task": "read", "answer": "C"}, "A diamond is used here, and the answer is plainly the one after it.")
