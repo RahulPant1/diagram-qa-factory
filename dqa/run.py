@@ -122,6 +122,12 @@ def rejudge(args) -> None:
         print("vs. reviewer:", a)
 
 
+def bench_export(args) -> None:
+    from . import bench, store
+
+    bench.build(store.connect(DB), DATA / "bench", args.per_sample, args.seed)
+
+
 def main() -> None:
     from .seeds import DIAGRAM_TYPES
 
@@ -161,6 +167,10 @@ def main() -> None:
     ra.add_argument("files", nargs="+")
     ra.add_argument("--reviewer", default="claude")
     ra.set_defaults(fn=review_apply)
+    be = sub.add_parser("bench-export", help="multiple-choice items for vision models, graded by code")
+    be.add_argument("--per-sample", type=int, default=2)
+    be.add_argument("--seed", type=int, default=0)
+    be.set_defaults(fn=bench_export)
     args = ap.parse_args()
     DATA.mkdir(exist_ok=True)
     args.fn(args)

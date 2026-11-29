@@ -31,13 +31,14 @@ def _short(err: str) -> str:
     return "\n".join(lines[:8])[:800] or "unknown render error"
 
 
-def render(engine: str, code: str, out_dir: str | Path) -> RenderResult:
+def render(engine: str, code: str, out_dir: str | Path, fmt: str = "svg") -> RenderResult:
+    """Render to SVG (dataset) or PNG (for vision models, which can't read SVG)."""
     code = clean_code(code)
     if not code:
         return RenderResult(False, error="empty diagram code")
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    out = out_dir / f"{engine}_{hashlib.sha1(code.encode()).hexdigest()[:12]}.svg"
+    out = out_dir / f"{engine}_{hashlib.sha1(code.encode()).hexdigest()[:12]}.{fmt}"
     if out.exists():
         return RenderResult(True, str(out))
     if engine == "mermaid":
@@ -107,7 +108,8 @@ def _mermaid_once(code: str, out: Path) -> RenderResult:
         src = Path(tmp) / "in.mmd"
         src.write_text(code)
         proc = subprocess.run(
-            [exe, "-q", "-i", str(src), "-o", str(out)],
+            [exe, "-q", "-i", str(src), "-o", str(out)]
+            + (["-s", "2", "-b", "white"] if out.suffix == ".png" else []),
             capture_output=True, text=True, timeout=TIMEOUT,
         )
     if proc.returncode != 0 or not out.exists():
@@ -120,7 +122,8 @@ def _graphviz(code: str, out: Path) -> RenderResult:
     if not exe:
         return RenderResult(False, error="graphviz (dot) is not installed")
     proc = subprocess.run(
-        [exe, "-Tsvg", "-o", str(out)], input=code, capture_output=True, text=True, timeout=TIMEOUT
+        [exe, f"-T{out.suffix[1:]}", "-Gdpi=150", "-o", str(out)] if out.suffix == ".png"
+        else [exe, "-Tsvg", "-o", str(out)], input=code, capture_output=True, text=True, timeout=TIMEOUT
     )
     if proc.returncode != 0 or not out.exists():
         out.unlink(missing_ok=True)

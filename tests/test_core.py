@@ -165,3 +165,19 @@ def test_structure_problem():
     assert structure_problem("sequence", seq) is None
     assert "Patient" in structure_problem("sequence", seq + "Immune System->>Patient: protects\n")
     assert structure_problem("mindmap", "mindmap\n  root") is None
+
+
+def test_bench_questions_and_grade():
+    from dqa import bench
+    code = "flowchart TD\nA[Start] --> B{Ready?}\nB -->|Yes| C[Go]\nB -->|No| D[Wait]\nD --> B\nC --> E[End]"
+    qs = bench.read_questions("flowchart", code)
+    yes = [q for q in qs if '"Yes" path from "Ready?"' in q[0]][0]
+    assert yes[1] == "Go" and yes[2][0] == "Wait"  # the other branch is the first wrong option
+    seq = "sequenceDiagram\nparticipant A as Alice\nparticipant B as Bob\nparticipant C as Carol\nA->>B: hi\n"
+    assert ('In the diagram, who receives the message "hi"?', "Bob") in [(q, r) for q, r, _ in bench.seq_questions(seq)]
+    mm = "mindmap\n  root((R))\n    X\n      x1\n    Y\n      y1\n    Z\n      z1\n"
+    assert ('In the mind map, which main branch does "y1" belong to?', "Y") in [(q, r) for q, r, _ in bench.mindmap_questions(mm)]
+    item = {"task": "read", "answer": "C"}
+    assert bench.grade(item, "C") and bench.grade(item, "The answer is C.") and not bench.grade(item, "B")
+    spot = {"task": "spot", "answer": "A"}
+    assert bench.grade(spot, "Yes.") and bench.grade(spot, "A") and not bench.grade(spot, "No")
