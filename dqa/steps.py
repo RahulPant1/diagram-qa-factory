@@ -31,6 +31,18 @@ def answer_problem(answer: str | None, code: str | None, style: str | None = Non
     return None
 
 
+LATEX = re.compile(r"\$[^$\n]*\\[a-zA-Z]+|\\(?:rightarrow|leftarrow|times|div|text|frac|cdot|le|ge)\b|\t(?:ext|imes)\b")
+
+
+def latex_problem(spec) -> str | None:
+    """LaTeX doesn't render in diagrams or plain-text exports; a 4B judge never flags it."""
+    bad = [f for f in ("question", "answer", "explanation", "code") if LATEX.search(getattr(spec, f) or "")]
+    if bad:
+        return (f"LaTeX found in {', '.join(bad)}; write plain text instead "
+                "(use 'x' for times, '/' for divide, words or '->' for arrows)")
+    return None
+
+
 class GenerateAndRender(Step):
     """Gemma writes the JSON spec; the renderer validates it; errors are fed back."""
 
@@ -70,7 +82,8 @@ class GenerateAndRender(Step):
                 continue
             spec.code = clean_code(spec.code)
             out.update(spec.model_dump())
-            if (problem := answer_problem(spec.answer, spec.code, row.get("style"))) is not None:
+            problem = answer_problem(spec.answer, spec.code, row.get("style")) or latex_problem(spec)
+            if problem is not None:
                 out.update(render_ok=False, render_error=f"bad answer: {problem}")
                 messages += [{"role": "assistant", "content": raw},
                              {"role": "user", "content": f"Problem: {problem}. Return the full JSON again."}]

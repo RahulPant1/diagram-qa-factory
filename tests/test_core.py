@@ -120,3 +120,13 @@ def test_answer_problem():
     assert "too short" in answer_problem("Solid Liquid Gas", code)
     assert answer_problem("Nouns", code, "exam-style question with a short, exact answer") is None
     assert answer_problem("Solids keep their shape because particles are fixed in place.", code) is None
+
+
+def test_latex_problem():
+    from dqa.schemas import DiagramQA
+    from dqa.steps import latex_problem
+    ok = DiagramQA(question="What is 6 x 8?", answer="48, costs $5", explanation="A -> B", title="t", code="flowchart TD")
+    assert latex_problem(ok) is None
+    bad = ok.model_copy(update={"answer": "Divide $\\rightarrow$ Multiply", "code": 'A["3 $\\div$ 4"]'})
+    assert "answer, code" in latex_problem(bad)
+    assert latex_problem(ok.model_copy(update={"explanation": "6 \times 8"})) is not None

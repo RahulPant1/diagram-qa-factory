@@ -14,6 +14,7 @@ Rules for "code":
 - Only the diagram source. No markdown fences, no comments outside the syntax.
 - Keep it to 5-15 nodes or items.
 {syntax_rules}
+Write all text as plain text: no LaTeX or $...$ math (write 3 x 4, 3 / 4, ->).
 The question must be answerable from the diagram; the answer and explanation must match it exactly."""
 
 AUDIENCE = {
