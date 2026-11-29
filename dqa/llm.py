@@ -16,14 +16,15 @@ def client() -> ollama.Client:
     return _client
 
 
-def structured(model: str, messages: list[dict], schema: type[BaseModel], temperature: float = 0.7):
+def structured(model: str, messages: list[dict], schema: type[BaseModel], temperature: float = 0.7,
+               think: bool = False):
     """Return (parsed object or None, raw text, error or None)."""
     resp = client().chat(
         model=model,
         messages=messages,
         format=schema.model_json_schema(),
         options={"temperature": temperature, "num_ctx": 8192},
-        think=False,
+        think=think,
     )
     raw = resp.message.content or ""
     try:

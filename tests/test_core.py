@@ -136,3 +136,20 @@ def test_answer_problem_arrow_syntax():
     from dqa.steps import answer_problem
     assert "arrow syntax" in answer_problem("Client ->> LB: GET /resource\nLB ->> A: GET", "x")
     assert answer_problem("Erosion -> transportation -> deposition happens along the whole river.", "x") is None
+
+
+def test_rejudge_selection_and_agreement(tmp_path, monkeypatch):
+    from dqa import rejudge, store
+
+    con = store.connect(tmp_path / "s.db")
+    base = dict(subject="technology", topic="t", diagram_type="flowchart", difficulty="beginner",
+                question="q", answer="a", explanation="e", engine="mermaid", code="flowchart TD", render_ok=1)
+    store.insert(con, "r1", [{**base, "audience": "engineer", "judge_ok": 1},
+                             {**base, "audience": "engineer", "judge_ok": 0},
+                             {**base, "audience": "student", "judge_ok": 1}])
+    monkeypatch.setattr(rejudge, "judge_row", lambda m, r, **k: {"judge_ok": r["id"] == 2, "judge_score": 3,
+                                                                 "judge_reason": "x", "judge_model": m})
+    counts = rejudge.run(con, "big", ["engineer"], log=lambda *_: None)
+    assert counts == {"checked": 1, "newly_failed": 1}  # only first-judge passes are re-checked
+    assert [r[0] for r in con.execute("SELECT judge_ok FROM samples ORDER BY id")] == [0, 0, 1]  # never passes
+    assert rejudge.run(con, "big", ["engineer"], log=lambda *_: None)["checked"] == 0  # not judged twice

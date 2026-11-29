@@ -87,6 +87,21 @@ worded differently.
 Write "reason" first. Return JSON."""
 
 
+# Stricter variant for the second, bigger judge on engineer samples. The base prompt's
+# "only a real, specific error" rule was written to calm a harsh 4B judge; a bigger model
+# reads it as permission to pass everything.
+STRICT_JUDGE_EXTRA = """
+You are the final technical check before this sample goes into a training set. Be strict:
+- Verify each technical claim (what a component does, what grows or shrinks, cause and effect).
+  A claim that is wrong in a way an expert would correct IS an error, even if it sounds plausible.
+- Check the diagram's structure: every node the text relies on must be connected, edges must go
+  the right way, and the order of operations must be correct (for example where an activation,
+  addition or softmax sits).
+- An answer written as diagram syntax, or that doesn't answer what was asked, counts as
+  diagram_contradicts_text.
+Most samples in this set have at least one such error, so look carefully before marking all false."""
+
+
 def generate_prompt(row: dict, engine: str) -> str:
     hint, rules = SYNTAX[row["diagram_type"]]
     who, audience_rules = AUDIENCE[row.get("audience", "engineer")]
@@ -95,5 +110,7 @@ def generate_prompt(row: dict, engine: str) -> str:
                            audience_rules=audience_rules, **fields) + f"\n(Engine: {engine})"
 
 
-def judge_prompt(row: dict) -> str:
-    return JUDGE.format(audience_text=AUDIENCE[row.get("audience", "engineer")][0], **row)
+def judge_prompt(row: dict, strict: bool = False) -> str:
+    base = JUDGE.replace('Write "reason" first.', STRICT_JUDGE_EXTRA.strip() + '\n\nWrite "reason" first.') \
+        if strict else JUDGE
+    return base.format(audience_text=AUDIENCE[row.get("audience", "engineer")][0], **row)

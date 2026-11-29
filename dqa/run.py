@@ -1,6 +1,7 @@
 """CLI: generate a batch, then report / export / build the review page.
 
   uv run python -m dqa.run generate -n 20
+  uv run python -m dqa.run rejudge          # bigger judge for engineer samples
   uv run python -m dqa.run report
   uv run python -m dqa.run export
 """
@@ -111,6 +112,16 @@ def review_apply(args) -> None:
         print(f, review.apply(con, Path(f), args.reviewer, (DATA / "renders").resolve()))
 
 
+def rejudge(args) -> None:
+    from . import rejudge as rj, store
+
+    con = store.connect(DB)
+    print(f"rejudging {', '.join(args.audience)} samples with {args.model}")
+    print(rj.run(con, args.model, args.audience, args.include_reviewed, args.think))
+    if (a := rj.agreement(con, rj.label(args.model, args.think))):
+        print("vs. reviewer:", a)
+
+
 def main() -> None:
     from .seeds import DIAGRAM_TYPES
 
@@ -135,6 +146,13 @@ def main() -> None:
     e = sub.add_parser("export")
     e.add_argument("--accepted-only", action="store_true")
     e.set_defaults(fn=export)
+    rj = sub.add_parser("rejudge", help="second judging pass with a bigger model")
+    rj.add_argument("--model", default="qwen3:8b")
+    rj.add_argument("--audience", nargs="+", choices=["engineer", "student"], default=["engineer"])
+    rj.add_argument("--include-reviewed", action="store_true",
+                    help="also judge reviewed samples, to measure the judge against the reviewer")
+    rj.add_argument("--think", action="store_true", help="let the judge reason first (slower)")
+    rj.set_defaults(fn=rejudge)
     rp = sub.add_parser("review-pack", help="compact JSONL chunks for an outside reviewer")
     rp.add_argument("--chunk", type=int, default=25)
     rp.add_argument("--scope", choices=["kept", "rendered"], default="kept")

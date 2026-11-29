@@ -107,6 +107,23 @@ class GenerateAndRender(Step):
         yield inputs
 
 
+def judge_row(model: str, row: dict, strict: bool = False, think: bool = False) -> dict:
+    """One judge verdict as judge_* columns. Retries once: small judges sometimes ramble past valid JSON."""
+    v, err = None, None
+    for temp in (0.0, 0.4):
+        try:
+            v, _, err = llm.structured(model, [{"role": "user", "content": judge_prompt(row, strict)}],
+                                       Verdict, temp, think=think)
+        except Exception as exc:
+            err = f"llm error: {exc}"
+        if v is not None:
+            break
+    if v is None:
+        return {"judge_ok": False, "judge_score": None, "judge_reason": err, "judge_model": model}
+    return {"judge_ok": not v.problems, "judge_score": v.score, "judge_model": model,
+            "judge_reason": ((", ".join(v.problems) + ": " if v.problems else "") + v.reason)[:400]}
+
+
 class JudgeConsistency(Step):
     """LLM checks that question, answer and diagram agree. Skips unrendered rows."""
 
@@ -126,20 +143,7 @@ class JudgeConsistency(Step):
             row.update(judge_ok=False, judge_score=None, judge_reason=None, judge_model=self.model)
             if not row["render_ok"]:
                 continue
-            v, err = None, None
-            for temp in (0.0, 0.4):  # one retry: a 4B judge sometimes rambles past valid JSON
-                try:
-                    v, _, err = llm.structured(
-                        self.model, [{"role": "user", "content": judge_prompt(row)}], Verdict, temp)
-                except Exception as exc:
-                    err = f"llm error: {exc}"
-                if v is not None:
-                    break
-            if v is None:
-                row["judge_reason"] = err
-                continue
-            row.update(judge_ok=not v.problems, judge_score=v.score,
-                       judge_reason=((", ".join(v.problems) + ": " if v.problems else "") + v.reason)[:400])
+            row.update(judge_row(self.model, row))
         yield inputs
 
 
