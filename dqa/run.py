@@ -26,7 +26,12 @@ def generate(args) -> None:
     seeds = build_seeds(args.n, args.types, args.seed, args.audience, exclude=store.used_seeds(con))
     print(f"{len(seeds)} new seeds")
     run = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    with Pipeline(name="diagram-qa", cache_dir=str(DATA / "cache")) as pipe:
+    # Name the pipeline after its seeds and settings: the same batch resumes from cache,
+    # a different batch never reuses another batch's cached rows.
+    import hashlib, json
+    key = hashlib.sha1(json.dumps([seeds, args.model, args.judge_model, args.retries],
+                                  sort_keys=True).encode()).hexdigest()[:10]
+    with Pipeline(name=f"diagram-qa-{key}", cache_dir=str(DATA / "cache")) as pipe:
         load = LoadDataFromDicts(data=seeds, batch_size=4)
         gen = GenerateAndRender(model=args.model, out_dir=str((DATA / "renders").resolve()),
                                 max_retries=args.retries, input_batch_size=4)
