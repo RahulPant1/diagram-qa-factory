@@ -77,3 +77,37 @@ def test_student_seeds_cover_subjects():
 def test_mindmap_and_timeline_render(tmp_path):
     assert render("mermaid", "mindmap\n  root((Matter))\n    Solid\n    Liquid\n    Gas", tmp_path).ok
     assert render("mermaid", "timeline\n    title Space\n    1957 : Sputnik\n    1969 : Moon landing", tmp_path).ok
+
+
+@mmdc
+def test_review_pack_and_apply(tmp_path):
+    import json
+    from dqa import review, store
+    con = store.connect(tmp_path / "s.db")
+    base = {"audience": "student", "subject": "science", "topic": "t", "diagram_type": "flowchart",
+            "difficulty": "age 12-13", "engine": "mermaid", "render_ok": 1, "judge_ok": 1,
+            "question": "q", "answer": "a", "explanation": "e", "code": "flowchart TD\nA-->B"}
+    store.insert(con, "r1", [dict(base, question=f"q{i}") for i in range(4)])
+    packs = review.pack(con, tmp_path / "rv", chunk=3)
+    assert len(packs) == 2 and json.loads(packs[0].read_text().splitlines()[0])["q"] == "q0"
+    reply = tmp_path / "reply.jsonl"
+    reply.write_text("\n".join(json.dumps(x) for x in [
+        {"id": 1, "v": "ok"}, {"id": 2, "v": "bad", "note": "wrong"},
+        {"id": 3, "v": "fix", "ans": "better", "code": "flowchart TD\nA-->C"},
+        {"id": 4, "v": "fix", "code": "flowchart TD\nA[[[ -->"}]))
+    counts = review.apply(con, reply, "claude", tmp_path / "renders")
+    assert counts["ok"] == 1 and counts["bad"] == 1 and counts["fix"] == 1 and counts["fix_refused"] == 1
+    rows = {r["id"]: dict(r) for r in con.execute("SELECT * FROM samples")}
+    assert rows[3]["answer"] == "better" and rows[3]["review"] == "accepted"
+    assert rows[2]["review"] == "rejected" and rows[4]["review"] == "pending"
+    assert [r["id"] for r in store.accepted(con)] == [1, 3, 4]
+    orig = json.loads(con.execute("SELECT original FROM reviews WHERE sample_id=3").fetchone()[0])
+    assert orig["answer"] == "a"
+
+
+def test_styles_multiply_seeds_and_exclude_works():
+    from dqa.seeds import seed_key
+    rows = build_seeds()
+    assert len(rows) > 1000
+    used = {seed_key(rows[0])}
+    assert seed_key(rows[0]) not in {seed_key(r) for r in build_seeds(exclude=used)}

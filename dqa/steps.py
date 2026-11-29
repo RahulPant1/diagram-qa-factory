@@ -90,12 +90,15 @@ class JudgeConsistency(Step):
             row.update(judge_ok=False, judge_score=None, judge_reason=None, judge_model=self.model)
             if not row["render_ok"]:
                 continue
-            try:
-                v, _, err = llm.structured(
-                    self.model, [{"role": "user", "content": judge_prompt(row)}], Verdict, 0.0)
-            except Exception as exc:
-                row["judge_reason"] = f"llm error: {exc}"
-                continue
+            v, err = None, None
+            for temp in (0.0, 0.4):  # one retry: a 4B judge sometimes rambles past valid JSON
+                try:
+                    v, _, err = llm.structured(
+                        self.model, [{"role": "user", "content": judge_prompt(row)}], Verdict, temp)
+                except Exception as exc:
+                    err = f"llm error: {exc}"
+                if v is not None:
+                    break
             if v is None:
                 row["judge_reason"] = err
                 continue

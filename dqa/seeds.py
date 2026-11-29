@@ -102,6 +102,14 @@ DIFFICULTIES = {
     "student": ["age 10-11", "age 12-13", "age 14-15"],
 }
 
+STYLES = [
+    "explain how it works",
+    "compare two parts or stages and say how they differ",
+    "what happens if one step or part is missing or changes",
+    "find and correct a common misconception",
+    "exam-style question with a short, exact answer",
+]
+
 DIAGRAM_TYPES = ["flowchart", "sequence", "architecture", "neural_network", "mindmap", "timeline"]
 
 
@@ -121,8 +129,17 @@ def all_seeds(audiences: list[str] | None = None) -> list[dict]:
     return rows
 
 
+def seed_key(r: dict) -> tuple:
+    return (r.get("audience"), r.get("subject"), r.get("topic"), r.get("diagram_type"),
+            r.get("difficulty"), r.get("style") or STYLES[0])
+
+
 def build_seeds(n: int | None = None, types: list[str] | None = None, seed: int = 0,
-                audiences: list[str] | None = None) -> list[dict]:
-    rows = [r for r in all_seeds(audiences) if not types or r["diagram_type"] in types]
+                audiences: list[str] | None = None, exclude: set | None = None) -> list[dict]:
+    """Every base seed crossed with every question style, minus already-used combinations."""
+    rows = [{**r, "style": st} for r in all_seeds(audiences) for st in STYLES
+            if not types or r["diagram_type"] in types]
+    if exclude:
+        rows = [r for r in rows if seed_key(r) not in exclude]
     random.Random(seed).shuffle(rows)
     return rows[:n] if n else rows

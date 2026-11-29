@@ -5,6 +5,7 @@ Subject: {subject}
 Topic: {topic}
 Diagram type: {diagram_type}
 Level: {difficulty}
+Question style: {style}
 Diagram language: {engine_hint}
 
 Return JSON with: question, answer, explanation, title, code.
@@ -26,6 +27,8 @@ AUDIENCE = {
 }
 
 _FLOW_RULES = ("- Use short alphanumeric node ids; put readable text in labels.\n"
+               "- Use a decision diamond B{\"...?\"} ONLY for a real yes/no question, and give it at least two\n"
+               "  labelled exits (-- Yes --> and -- No -->). Every ordinary step or stage uses A[\"...\"].\n"
                "- Put labels containing spaces, parentheses or punctuation in double quotes.\n")
 
 SYNTAX = {
@@ -86,7 +89,7 @@ Write "reason" first. Return JSON."""
 def generate_prompt(row: dict, engine: str) -> str:
     hint, rules = SYNTAX[row["diagram_type"]]
     who, audience_rules = AUDIENCE[row.get("audience", "engineer")]
-    fields = {"subject": "technology", **row}
+    fields = {"subject": "technology", "style": "explain how it works", **row}
     return GENERATE.format(engine_hint=hint, syntax_rules=rules, audience_text=who,
                            audience_rules=audience_rules, **fields) + f"\n(Engine: {engine})"
 

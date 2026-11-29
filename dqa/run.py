@@ -22,7 +22,9 @@ def generate(args) -> None:
     from .seeds import build_seeds
     from .steps import EmbeddingDedup, GenerateAndRender, JudgeConsistency
 
-    seeds = build_seeds(args.n, args.types, args.seed, args.audience)
+    con = store.connect(DB)
+    seeds = build_seeds(args.n, args.types, args.seed, args.audience, exclude=store.used_seeds(con))
+    print(f"{len(seeds)} new seeds")
     run = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     with Pipeline(name="diagram-qa", cache_dir=str(DATA / "cache")) as pipe:
         load = LoadDataFromDicts(data=seeds, batch_size=4)
@@ -33,8 +35,9 @@ def generate(args) -> None:
         load >> gen >> judge >> dedup
     distiset = pipe.run(use_cache=not args.no_cache)
     rows = distiset["default"]["train"].to_list()
-    con = store.connect(DB)
+    dups = store.mark_cross_run_duplicates(con, rows)
     store.insert(con, run, rows)
+    print(f"{dups} duplicates of earlier runs")
     distiset.save_to_disk(str(DATA / "distisets" / run))
     print(f"run {run}: stored {len(rows)} rows")
     report(args, run=run)
@@ -79,6 +82,22 @@ def export(args) -> None:
     print(f"{len(rows)} samples exported")
 
 
+def review_pack(args) -> None:
+    from . import review, store
+
+    con = store.connect(DB)
+    paths = review.pack(con, DATA / "review", args.chunk, args.scope)
+    print(f"{len(paths)} chunk(s) in {(DATA / 'review').resolve()} (see INSTRUCTIONS.txt)")
+
+
+def review_apply(args) -> None:
+    from . import review, store
+
+    con = store.connect(DB)
+    for f in args.files:
+        print(f, review.apply(con, Path(f), args.reviewer, (DATA / "renders").resolve()))
+
+
 def main() -> None:
     from .seeds import DIAGRAM_TYPES
 
@@ -101,6 +120,14 @@ def main() -> None:
     e = sub.add_parser("export")
     e.add_argument("--accepted-only", action="store_true")
     e.set_defaults(fn=export)
+    rp = sub.add_parser("review-pack", help="compact JSONL chunks for an outside reviewer")
+    rp.add_argument("--chunk", type=int, default=25)
+    rp.add_argument("--scope", choices=["kept", "rendered"], default="kept")
+    rp.set_defaults(fn=review_pack)
+    ra = sub.add_parser("review-apply", help="apply reviewer replies (JSONL)")
+    ra.add_argument("files", nargs="+")
+    ra.add_argument("--reviewer", default="claude")
+    ra.set_defaults(fn=review_apply)
     args = ap.parse_args()
     DATA.mkdir(exist_ok=True)
     args.fn(args)
