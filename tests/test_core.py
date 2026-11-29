@@ -181,3 +181,36 @@ def test_bench_questions_and_grade():
     assert bench.grade(item, "C") and bench.grade(item, "The answer is C.") and not bench.grade(item, "B")
     spot = {"task": "spot", "answer": "A"}
     assert bench.grade(spot, "Yes.") and bench.grade(spot, "A") and not bench.grade(spot, "No")
+
+
+def test_bench_run_sends_in_chunks_and_grades(tmp_path, monkeypatch):
+    import sqlite3
+    from dqa import bench_run
+
+    img = tmp_path / "a.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\nx")
+    items = [{"id": f"read-{n}-0", "task": "read", "split": "dev", "diagram_type": "flowchart",
+              "audience": "student", "image": str(img), "code": "flowchart TD", "prompt": "Q?",
+              "options": ["a", "b", "c", "d"], "answer": "B"} for n in range(5)]
+    batches = {}
+
+    def fake_http(url, body=None):
+        if body is not None:
+            bid = f"b{len(batches)}"
+            batches[bid] = [{"id": f"{bid}-{i}", "executions": [{"model": body["models"][0], "status": "completed",
+                            "response": "B" if i % 2 == 0 else "C", "execution_ms": 1000}]}
+                            for i, _ in enumerate(body["prompts"])]
+            assert all("images" in p for p in body["prompts"])
+            return {"id": bid}
+        bid = url.rsplit("/", 1)[1]
+        return {"requests": batches[bid]}
+
+    monkeypatch.setattr(bench_run, "_http", fake_http)
+    con = sqlite3.connect(":memory:")
+    bench_run.ensure_table(con)
+    assert bench_run.send(con, items, "gw", "m", size=3, log=lambda *_: None) == "b0"
+    assert bench_run.send(con, items, "gw", "m", size=3, log=lambda *_: None) == "b1"  # the next 2, not the same 3
+    assert bench_run.send(con, items, "gw", "m", size=3, log=lambda *_: None) is None
+    assert bench_run.collect(con, items, "gw", log=lambda *_: None) == {"graded": 5, "failed": 0, "still_running": 0}
+    acc = bench_run.report(con, items, log=lambda *_: None)
+    assert acc[("m", "image", "all")] == [3, 5]

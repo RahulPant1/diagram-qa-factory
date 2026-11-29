@@ -128,6 +128,47 @@ def bench_export(args) -> None:
     bench.build(store.connect(DB), DATA / "bench", args.per_sample, args.seed)
 
 
+def _bench(args):
+    from . import bench_run, store
+
+    con = store.connect(DB)
+    bench_run.ensure_table(con)
+    return bench_run, con, bench_run.load_items(DATA / "bench" / "items.jsonl")
+
+
+def bench_send(args) -> None:
+    import time
+
+    br, con, items = _bench(args)
+    for _ in range(args.batches):
+        batch = br.send(con, items, args.gateway, args.model, args.mode, args.size, args.task, args.split,
+                        args.types, args.think, args.max_tokens)
+        if batch is None:
+            break
+        if args.wait or args.batches > 1:
+            while br.collect(con, items, args.gateway, log=lambda *_: None)["still_running"]:
+                time.sleep(10)
+            br.status(con, items)
+    if args.wait or args.batches > 1:
+        br.report(con, items)
+
+
+def bench_collect(args) -> None:
+    br, con, items = _bench(args)
+    br.collect(con, items, args.gateway)
+    br.status(con, items)
+
+
+def bench_status(args) -> None:
+    br, con, items = _bench(args)
+    br.status(con, items)
+
+
+def bench_report(args) -> None:
+    br, con, items = _bench(args)
+    br.report(con, items, args.split)
+
+
 def main() -> None:
     from .seeds import DIAGRAM_TYPES
 
@@ -171,6 +212,28 @@ def main() -> None:
     be.add_argument("--per-sample", type=int, default=2)
     be.add_argument("--seed", type=int, default=0)
     be.set_defaults(fn=bench_export)
+    gw = "http://localhost:8000"
+    bs = sub.add_parser("bench-send", help="send the next unsent items to one model as one gateway batch")
+    bs.add_argument("--model", required=True)
+    bs.add_argument("--size", type=int, default=50, help="items per gateway batch")
+    bs.add_argument("--batches", type=int, default=1, help="send this many batches, one after another")
+    bs.add_argument("--mode", choices=["image", "code"], default="image",
+                    help="show the PNG, or the diagram code as text")
+    bs.add_argument("--task", choices=["read", "spot"])
+    bs.add_argument("--split", choices=["dev", "test"])
+    bs.add_argument("--types", nargs="*", choices=DIAGRAM_TYPES)
+    bs.add_argument("--think", action="store_true")
+    bs.add_argument("--max-tokens", type=int, default=20)
+    bs.add_argument("--wait", action="store_true", help="wait for the batch and grade it")
+    bs.add_argument("--gateway", default=gw)
+    bs.set_defaults(fn=bench_send)
+    for name, fn, help_ in [("bench-collect", bench_collect, "grade finished batches"),
+                            ("bench-status", bench_status, "what has been sent and graded"),
+                            ("bench-report", bench_report, "accuracy per model")]:
+        x = sub.add_parser(name, help=help_)
+        x.add_argument("--gateway", default=gw)
+        x.add_argument("--split", choices=["dev", "test"])
+        x.set_defaults(fn=fn)
     args = ap.parse_args()
     DATA.mkdir(exist_ok=True)
     args.fn(args)
