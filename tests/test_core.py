@@ -5,7 +5,7 @@ import pytest
 from dqa.renderers import clean_code, render
 from dqa.schemas import DiagramQA
 from dqa.seeds import build_seeds
-from dqa.steps import mark_duplicates
+from dqa.steps import structure_problem, mark_duplicates
 
 mmdc = pytest.mark.skipif(not shutil.which("mmdc"), reason="mmdc not installed")
 dot = pytest.mark.skipif(not shutil.which("dot"), reason="graphviz not installed")
@@ -153,3 +153,15 @@ def test_rejudge_selection_and_agreement(tmp_path, monkeypatch):
     assert counts == {"checked": 1, "newly_failed": 1}  # only first-judge passes are re-checked
     assert [r[0] for r in con.execute("SELECT judge_ok FROM samples ORDER BY id")] == [0, 0, 1]  # never passes
     assert rejudge.run(con, "big", ["engineer"], log=lambda *_: None)["checked"] == 0  # not judged twice
+
+
+def test_structure_problem():
+    ok = "flowchart TD\nA[Start] --> B{Ready?}\nB -->|Yes| C[Go]\nB -- No --> A"
+    assert structure_problem("flowchart", ok) is None
+    assert structure_problem("flowchart", "flowchart TD;A-->B{X?};B-->|Yes|C;B-->|No|A;") is None
+    assert "not connected" in structure_problem("flowchart", "flowchart TD\nA[Start]\nB --> C")
+    assert "diamonds" in structure_problem("flowchart", "flowchart TD\nA --> B{Ok?}\nB -- Yes --> C")
+    seq = "sequenceDiagram\nparticipant Immune System\nparticipant Germ\nGerm->>Immune System: attacks\n"
+    assert structure_problem("sequence", seq) is None
+    assert "Patient" in structure_problem("sequence", seq + "Immune System->>Patient: protects\n")
+    assert structure_problem("mindmap", "mindmap\n  root") is None

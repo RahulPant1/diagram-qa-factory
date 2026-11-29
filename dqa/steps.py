@@ -45,6 +45,61 @@ def latex_problem(spec) -> str | None:
     return None
 
 
+ARROW = re.compile(r"\s*(?:--\s[^-|>]+?\s-->|-\.->|-\.-|==>|-->|---|--[xo])(?:\|[^|]*\|)?\s*")
+NODE = re.compile(r"^([A-Za-z_][\w-]*)\s*(\{\{|\{|\[|\(|>)?")
+SEQ_DECL = re.compile(r"^\s*(?:participant|actor)\s+(.+?)(?:\s+as\s.*)?\s*$")
+SEQ_MSG = re.compile(r"^\s*([^\s:>-][^:>]*?)\s*(?:-->>|->>|-->|->|--x|-x|--\)|-\))[+-]?\s*([^:]+?)\s*:")
+
+
+def structure_problem(diagram_type: str | None, code: str | None) -> str | None:
+    """Wiring mistakes the renderer accepts: dead-end decisions, loose nodes, undeclared participants."""
+    lines = [p.strip() for l in (code or "").splitlines() for p in l.split("%%")[0].split(";")]
+    if diagram_type == "sequence":
+        declared = {m.group(1) for l in lines if (m := SEQ_DECL.match(l))}
+        if declared:
+            used = {n for l in lines if (m := SEQ_MSG.match(l)) for n in (m.group(1), m.group(2))}
+            extra = sorted(used - declared)
+            if extra:
+                return (f"messages use participant names that were never declared ({', '.join(extra)}); "
+                        "use exactly the declared participant ids")
+        return None
+    if diagram_type not in ("flowchart", "architecture"):
+        return None
+    shapes, linked, out_edges = {}, set(), {}
+    for l in lines[1:]:
+        if not l or l.split()[0] in ("subgraph", "end", "classDef", "class", "style", "click", "linkStyle", "direction"):
+            continue
+        parts = ARROW.split(re.sub(r'"[^"]*"', '""', l))
+        groups = [[n.strip() for n in p.split(" & ") if n.strip()] for p in parts]
+        ids = []
+        for g in groups:
+            gi = []
+            for n in g:
+                m = NODE.match(n)
+                if m:
+                    gi.append(m.group(1))
+                    if m.group(2):
+                        shapes.setdefault(m.group(1), m.group(2))
+                    else:
+                        shapes.setdefault(m.group(1), None)
+            ids.append(gi)
+        if len(ids) > 1:
+            for a, b in zip(ids, ids[1:]):
+                for x in a:
+                    out_edges.setdefault(x, set()).update(b)
+                linked.update(a + b)
+    if not linked:
+        return None
+    loose = sorted(n for n in shapes if n not in linked)
+    if loose:
+        return f"these nodes are not connected to anything: {', '.join(loose)}; connect them or remove them"
+    dead = sorted(n for n, sh in shapes.items() if sh == "{" and len(out_edges.get(n, ())) < 2)
+    if dead:
+        return (f"decision diamonds {{...}} need two labelled exits (e.g. Yes/No) but {', '.join(dead)} has fewer; "
+                "add the missing branch or use a [box] for a plain step")
+    return None
+
+
 class GenerateAndRender(Step):
     """Gemma writes the JSON spec; the renderer validates it; errors are fed back."""
 
@@ -84,7 +139,8 @@ class GenerateAndRender(Step):
                 continue
             spec.code = clean_code(spec.code)
             out.update(spec.model_dump())
-            problem = answer_problem(spec.answer, spec.code, row.get("style")) or latex_problem(spec)
+            problem = (answer_problem(spec.answer, spec.code, row.get("style")) or latex_problem(spec)
+                       or structure_problem(row.get("diagram_type"), spec.code))
             if problem is not None:
                 out.update(render_ok=False, render_error=f"bad answer: {problem}")
                 messages += [{"role": "assistant", "content": raw},
