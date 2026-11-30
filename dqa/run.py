@@ -169,6 +169,12 @@ def bench_report(args) -> None:
     br.report(con, items, args.split)
 
 
+def bench_scores(args) -> None:
+    br, con, items = _bench(args)
+    n = br.write_scores(con, items, args.out)
+    print(f"wrote {n} rows to {args.out}")
+
+
 def main() -> None:
     from .seeds import DIAGRAM_TYPES
 
@@ -234,6 +240,9 @@ def main() -> None:
         x.add_argument("--gateway", default=gw)
         x.add_argument("--split", choices=["dev", "test"])
         x.set_defaults(fn=fn)
+    sc = sub.add_parser("bench-scores", help="write accuracy per model, mode, task, split and type as CSV")
+    sc.add_argument("--out", default="results/bench_scores.csv")
+    sc.set_defaults(fn=bench_scores)
     args = ap.parse_args()
     DATA.mkdir(exist_ok=True)
     args.fn(args)

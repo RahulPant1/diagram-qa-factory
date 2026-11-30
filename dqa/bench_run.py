@@ -169,3 +169,51 @@ def report(con, items, split=None, log=print) -> dict:
         log(f"{(m[0] + ' ' + m[1])[:29]:30}" + "".join(cells))
     log("chance: read about 25-33%, spot 50%")
     return {k: v for k, v in acc.items()}
+
+
+SCORE_FIELDS = ["model", "mode", "task", "split", "diagram_type", "items", "correct", "accuracy",
+                "no_answer", "faulty_items", "found", "fixed_items", "passed"]
+
+
+def scores(con, items) -> list[dict]:
+    """Graded answers summed per model, mode and task: overall, per split and per diagram type ('all' = any).
+
+    For the spot task, `found` counts faulty diagrams (answer A) called faulty and `passed` counts fixed
+    diagrams (answer B) called correct. `no_answer` counts replies that never gave an answer."""
+    ensure_table(con)
+    by_id = {i["id"]: i for i in items}
+    acc = defaultdict(lambda: dict.fromkeys(SCORE_FIELDS[5:], 0))
+    for item_id, model, mode, correct, error in con.execute(
+            "SELECT item_id, model, mode, correct, error FROM bench_answers WHERE status='graded'"):
+        it = by_id.get(item_id)
+        if it is None:
+            continue
+        for split, dtype in [("all", "all"), (it["split"], "all"), ("all", it["diagram_type"])]:
+            a = acc[(model, mode, it["task"], split, dtype)]
+            a["items"] += 1
+            a["correct"] += correct
+            a["no_answer"] += error is not None
+            if it["task"] == "spot":
+                side = "faulty_items" if it["answer"] == "A" else "fixed_items"
+                a[side] += 1
+                a["found" if side == "faulty_items" else "passed"] += correct
+    rows = []
+    for key in sorted(acc, key=lambda k: (k[0], k[1], k[2], k[3] != "all", k[3], k[4] != "all", k[4])):
+        a = acc[key]
+        rows.append(dict(zip(SCORE_FIELDS, key)) | a | {"accuracy": round(a["correct"] / a["items"], 4)})
+    return rows
+
+
+def write_scores(con, items, path: str | Path) -> int:
+    import csv
+
+    rows = scores(con, items)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as f:
+        w = csv.DictWriter(f, SCORE_FIELDS)
+        w.writeheader()
+        for r in rows:
+            w.writerow(r if r["task"] == "spot" else
+                       r | {k: "" for k in ("faulty_items", "found", "fixed_items", "passed")})
+    return len(rows)

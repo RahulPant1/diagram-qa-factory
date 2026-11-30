@@ -232,3 +232,19 @@ def test_grade_reads_the_final_answer_of_long_replies():
     assert grade(item, "Long reasoning that goes on for quite a while about each box.\n**A**")
     assert grade(item, "A. Yes, it has a mistake.  The flowchart begins with a box that is not connected.")
     assert not grade({"task": "read", "answer": "C"}, "A diamond is used here, and the answer is plainly the one after it.")
+
+
+def test_bench_scores_counts_found_and_passed():
+    import sqlite3
+
+    from dqa import bench_run
+
+    con = sqlite3.connect(":memory:")
+    bench_run.ensure_table(con)
+    items = [{"id": "s1", "task": "spot", "split": "dev", "diagram_type": "flowchart", "answer": "A"},
+             {"id": "s2", "task": "spot", "split": "test", "diagram_type": "flowchart", "answer": "B"}]
+    con.executemany("INSERT INTO bench_answers (item_id, model, mode, status, correct, error) VALUES (?,?,?,?,?,?)",
+                    [("s1", "m", "reason", "graded", 1, None), ("s2", "m", "reason", "graded", 0, "thinking_exhausted")])
+    top = bench_run.scores(con, items)[0]
+    assert (top["split"], top["diagram_type"], top["items"], top["correct"]) == ("all", "all", 2, 1)
+    assert (top["found"], top["passed"], top["no_answer"]) == (1, 0, 1)
