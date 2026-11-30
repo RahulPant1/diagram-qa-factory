@@ -1,7 +1,7 @@
 [project]
 name = "diagram-qa-factory"
 version = "0.1.0"
-description = "Add your description here"
+description = "Synthetic diagram Q&A dataset from local models, plus a vision benchmark graded by code"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
