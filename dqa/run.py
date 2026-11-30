@@ -225,7 +225,7 @@ def main() -> None:
     bs.add_argument("--batches", type=int, default=1, help="send this many batches, one after another")
     bs.add_argument("--mode", choices=["image", "code", "hint", "reason"], default="image",
                     help="show the PNG, the diagram code as text, or the PNG plus a checklist (spot task)")
-    bs.add_argument("--task", choices=["read", "spot"])
+    bs.add_argument("--task", choices=["read", "spot", "synth"])
     bs.add_argument("--split", choices=["dev", "test"])
     bs.add_argument("--types", nargs="*", choices=DIAGRAM_TYPES)
     bs.add_argument("--think", action="store_true")

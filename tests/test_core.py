@@ -248,3 +248,51 @@ def test_bench_scores_counts_found_and_passed():
     top = bench_run.scores(con, items)[0]
     assert (top["split"], top["diagram_type"], top["items"], top["correct"]) == ("all", "all", 2, 1)
     assert (top["found"], top["passed"], top["no_answer"]) == (1, 0, 1)
+
+
+FLOW = """flowchart TD
+    A[Start] --> B[Mix flour]
+    B --> C[Bake]
+    C --> D{Golden?}
+    D -->|Yes| E[Serve]
+    D -->|No| C"""
+
+
+def test_mutations_change_exactly_one_thing():
+    import random
+
+    from dqa import mutate
+    from dqa.bench import flow_graph
+
+    labels, edges = flow_graph(FLOW)
+    found = mutate.mutations("flowchart", FLOW, random.Random(0))
+    kinds = {k for k, _, _ in found}
+    assert kinds == {"reverse", "shape"}
+    for kind, code, _ in found:
+        nl, ne = flow_graph(code)
+        assert nl == labels and code != FLOW
+        if kind == "reverse":
+            assert len(set(ne) - set(edges)) == 1
+    shaped = [c for k, c, d in found if k == "shape" and "Mix flour" in d][0]
+    assert 'B{"Mix flour"}' in shaped
+
+
+def test_sequence_and_timeline_mutations():
+    import random
+
+    from dqa import mutate
+
+    seq = "sequenceDiagram\n    participant C as Client\n    participant S as Server\n    participant D as DB\n" \
+          "    C->>S: Login\n    S->>D: Look up user\n    D-->>S: User row\n    S-->>C: Token"
+    found = mutate.mutations("sequence", seq, random.Random(0))
+    assert any(k == "reverse" and "C->>S: Look up user" not in c and "S->>C: Login" in c for k, c, _ in found)
+    tl = "timeline\n    title Wars\n    1939 : War starts\n    1941 : Pearl Harbor\n    1944 : D-Day\n    1945 : War ends"
+    swaps = mutate.mutations("timeline", tl, random.Random(0))
+    assert swaps and all(k == "swap_event" for k, _, _ in swaps)
+
+
+def test_mistake_labels_use_known_types():
+    from dqa.mistakes import LABELS, TYPES
+
+    assert len(LABELS) == 60
+    assert all(t in TYPES for v in LABELS.values() for t in v.split(","))

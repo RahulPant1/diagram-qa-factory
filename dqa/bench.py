@@ -7,7 +7,12 @@ labels from the same diagram, so exactly one is right.
 
 Task B, "spot": the question plus a diagram; does it contain a mistake? Each
 reviewer fix gives a pair: Gemma's original (yes) and the fixed one (no). The
-reviewer's note is kept as `mistake` for breaking results down.
+reviewer's note is kept as `mistake`, and its hand label (dqa.mistakes) as
+`mistake_types`, for breaking results down.
+
+Task C, "synth": like spot, but the faulty diagram is a correct one broken by
+code in one known way (dqa.mutate), so the answer is certain without review.
+Kept as its own task: these are made-up mistakes, not ones a model made.
 
 Each item carries a PNG path, the diagram code (for the image-versus-code
 comparison), options A-D and the answer letter. Split is by topic, so near
@@ -104,7 +109,7 @@ def graph_questions(labels, edges):
             continue
         others = [names[n] for n in names if n not in succ[a] and n != a]
         # siblings (the other branch of a decision) are the hardest wrong options
-        sib = [names[n] for n in succ[a] if n != b]
+        sib = [names[n] for n in sorted(succ[a]) if n != b]
         out.append((q, names[b], sib + others))
     return out
 
@@ -204,6 +209,14 @@ def _options(rng, right, wrong, first_wrong=()):
     return picks, LETTERS[picks.index(right)]
 
 
+def _mistake_types(con, sample_id):
+    if "mistake_types" not in {r[1] for r in con.execute("PRAGMA table_info(reviews)")}:
+        return None
+    row = con.execute("SELECT mistake_types FROM reviews WHERE sample_id=? AND verdict='fix' ORDER BY id LIMIT 1",
+                      (sample_id,)).fetchone()
+    return row[0] if row else None
+
+
 def build(con, out_dir: str | Path = "data/bench", per_sample: int = 2, seed: int = 0, log=print) -> dict:
     out_dir = Path(out_dir)
     img_dir = out_dir / "images"
@@ -253,11 +266,44 @@ def build(con, out_dir: str | Path = "data/bench", per_sample: int = 2, seed: in
         wrong_img, right_img = png(engine, orig_code), png(engine, r["code"])
         if not (wrong_img and right_img):
             continue
-        add("spot", r, head, YES_NO, "A", wrong_img, orig_code, variant="original", mistake=note)
+        types = _mistake_types(con, r["id"])
+        add("spot", r, head, YES_NO, "A", wrong_img, orig_code, variant="original", mistake=note,
+            mistake_types=types)
         add("spot", r, head, YES_NO, "B", right_img, r["code"], variant="fixed", mistake=None)
+
+    # Task C: "synth", a correct diagram broken by code in one known way (dqa.mutate), versus itself.
+    from .mutate import TYPE_OF, mutations
+
+    srng = random.Random(seed + 1)
+    used = {}
+    for r in rows:
+        options = mutations(r["diagram_type"], r["code"], srng)
+        if not options:
+            continue
+        kinds = sorted({k for k, _, _ in options}, key=lambda k: (used.get((r["diagram_type"], k), 0), k))
+        kind, code, desc = srng.choice([o for o in options if o[0] == kinds[0]])
+        engine = ENGINE_FOR[r["diagram_type"]]
+        wrong_img, right_img = png(engine, code), png(engine, r["code"])
+        if not (wrong_img and right_img) or wrong_img == right_img:
+            continue
+        used[(r["diagram_type"], kind)] = used.get((r["diagram_type"], kind), 0) + 1
+        head = (f'This diagram was drawn to help answer: "{r["question"]}"\n'
+                "Does the diagram contain a mistake (a wrong or missing step or connection, a wrong fact, "
+                "or a decision shape used for something that is not a question)?")
+        add("synth", r, head, YES_NO, "A", wrong_img, code, variant="broken", mistake=desc,
+            mistake_types=TYPE_OF[kind], mutation=kind)
+        add("synth", r, head, YES_NO, "B", right_img, r["code"], variant="correct", mistake=None)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "items.jsonl"
+    # Items already answered must not change under the answers: keep the earlier options and letter
+    # for any item whose id, image and question are the same.
+    if path.exists():
+        before = {i["id"]: i for i in (json.loads(l) for l in path.read_text().splitlines() if l.strip())}
+        for it in items:
+            old = before.get(it["id"])
+            if old and (old["image"], old["prompt"]) == (it["image"], it["prompt"]):
+                it["options"], it["answer"] = old["options"], old["answer"]
     with path.open("w") as f:
         for it in items:
             f.write(json.dumps(it, ensure_ascii=False) + "\n")
@@ -280,7 +326,7 @@ Any one problem means the diagram has a mistake."""
 def prompt_text(item: dict, with_code: bool = False, hint: bool = False, reason: bool = False) -> str:
     """The text sent with the image (or with the code instead of the image)."""
     body = item["prompt"]
-    if hint and item["task"] == "spot":
+    if hint and item["task"] in ("spot", "synth"):
         body = f"{body}\n\n{CHECKLIST}"
     if with_code:
         body = f"Diagram code:\n```\n{item['code']}\n```\n\n{body}"
@@ -312,7 +358,7 @@ def grade(item: dict, reply: str) -> bool:
         return final_letter(text) == item["answer"]
     if lead:
         return lead.group(1) == item["answer"]
-    if item["task"] == "spot" and (yn := re.match(r"\W*(YES|NO)\b", text)):
+    if item["task"] in ("spot", "synth") and (yn := re.match(r"\W*(YES|NO)\b", text)):
         return ("A" if yn.group(1) == "YES" else "B") == item["answer"]
     m = re.search(r"\b([A-D])\b", text)
     return bool(m) and m.group(1) == item["answer"]

@@ -171,34 +171,41 @@ def report(con, items, split=None, log=print) -> dict:
     return {k: v for k, v in acc.items()}
 
 
-SCORE_FIELDS = ["model", "mode", "task", "split", "diagram_type", "items", "correct", "accuracy",
+SCORE_FIELDS = ["model", "mode", "task", "split", "diagram_type", "mistake_type", "items", "correct", "accuracy",
                 "no_answer", "faulty_items", "found", "fixed_items", "passed"]
+MISTAKE_TASKS = ("spot", "synth")
 
 
 def scores(con, items) -> list[dict]:
-    """Graded answers summed per model, mode and task: overall, per split and per diagram type ('all' = any).
+    """Graded answers summed per model, mode and task: overall, per split, per diagram type and, for the
+    mistake tasks, per mistake type ('all' = any).
 
-    For the spot task, `found` counts faulty diagrams (answer A) called faulty and `passed` counts fixed
-    diagrams (answer B) called correct. `no_answer` counts replies that never gave an answer."""
+    For spot and synth, `found` counts faulty diagrams (answer A) called faulty and `passed` counts correct
+    ones (answer B) called correct. Rows for one mistake type hold only the faulty diagrams of that type
+    (a diagram with two types counts in both). `no_answer` counts replies that never gave an answer."""
     ensure_table(con)
     by_id = {i["id"]: i for i in items}
-    acc = defaultdict(lambda: dict.fromkeys(SCORE_FIELDS[5:], 0))
+    acc = defaultdict(lambda: dict.fromkeys(SCORE_FIELDS[6:], 0))
     for item_id, model, mode, correct, error in con.execute(
             "SELECT item_id, model, mode, correct, error FROM bench_answers WHERE status='graded'"):
         it = by_id.get(item_id)
         if it is None:
             continue
-        for split, dtype in [("all", "all"), (it["split"], "all"), ("all", it["diagram_type"])]:
-            a = acc[(model, mode, it["task"], split, dtype)]
+        keys = [("all", "all", "all"), (it["split"], "all", "all"), ("all", it["diagram_type"], "all")]
+        if it["task"] in MISTAKE_TASKS and it["answer"] == "A":
+            keys += [("all", "all", t) for t in (it.get("mistake_types") or "unlabelled").split(",")]
+        for key in keys:
+            a = acc[(model, mode, it["task"], *key)]
             a["items"] += 1
             a["correct"] += correct
             a["no_answer"] += error is not None
-            if it["task"] == "spot":
+            if it["task"] in MISTAKE_TASKS:
                 side = "faulty_items" if it["answer"] == "A" else "fixed_items"
                 a[side] += 1
                 a["found" if side == "faulty_items" else "passed"] += correct
     rows = []
-    for key in sorted(acc, key=lambda k: (k[0], k[1], k[2], k[3] != "all", k[3], k[4] != "all", k[4])):
+    order = lambda k: (k[0], k[1], k[2], k[3] != "all", k[3], k[4] != "all", k[4], k[5] != "all", k[5])
+    for key in sorted(acc, key=order):
         a = acc[key]
         rows.append(dict(zip(SCORE_FIELDS, key)) | a | {"accuracy": round(a["correct"] / a["items"], 4)})
     return rows
@@ -214,6 +221,6 @@ def write_scores(con, items, path: str | Path) -> int:
         w = csv.DictWriter(f, SCORE_FIELDS)
         w.writeheader()
         for r in rows:
-            w.writerow(r if r["task"] == "spot" else
+            w.writerow(r if r["task"] in MISTAKE_TASKS else
                        r | {k: "" for k in ("faulty_items", "found", "fixed_items", "passed")})
     return len(rows)
