@@ -322,10 +322,12 @@ def seed_key(r: dict) -> tuple:
 
 
 def build_seeds(n: int | None = None, types: list[str] | None = None, seed: int = 0,
-                audiences: list[str] | None = None, exclude: set | None = None) -> list[dict]:
-    """Every base seed crossed with every question style, minus already-used combinations."""
-    rows = [{**r, "style": st} for r in all_seeds(audiences) for st in STYLES
-            if not types or r["diagram_type"] in types]
+                audiences: list[str] | None = None, exclude: set | None = None,
+                subjects: list[str] | None = None, styles: list[str] | None = None) -> list[dict]:
+    """Every base seed crossed with every question style, minus already-used combinations.
+    `subjects` and `styles` narrow the grid, to fill gaps in what has been generated."""
+    rows = [{**r, "style": st} for r in all_seeds(audiences) for st in (styles or STYLES)
+            if (not types or r["diagram_type"] in types) and (not subjects or r["subject"] in subjects)]
     if exclude:
         rows = [r for r in rows if seed_key(r) not in exclude]
     random.Random(seed).shuffle(rows)

@@ -20,7 +20,7 @@ def generate(args) -> None:
     from distilabel.steps import LoadDataFromDicts
 
     from . import store
-    from .seeds import build_seeds
+    from .seeds import STYLES, build_seeds
     from .steps import EmbeddingDedup, GenerateAndRender, JudgeConsistency
 
     con = store.connect(DB)
@@ -32,7 +32,9 @@ def generate(args) -> None:
         con.execute(f"DELETE FROM samples WHERE {where}")
         con.commit()
     else:
-        seeds = build_seeds(args.n, args.types, args.seed, args.audience, exclude=store.used_seeds(con))
+        seeds = build_seeds(args.n, args.types, args.seed, args.audience, exclude=store.used_seeds(con),
+                            subjects=args.subjects,
+                            styles=[STYLES[i] for i in args.styles] if args.styles else None)
     print(f"{len(seeds)} new seeds")
     run = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     # Name the pipeline after its seeds and settings: the same batch resumes from cache,
@@ -176,7 +178,7 @@ def bench_scores(args) -> None:
 
 
 def main() -> None:
-    from .seeds import DIAGRAM_TYPES
+    from .seeds import DIAGRAM_TYPES, SCHOOL
 
     ap = argparse.ArgumentParser(prog="dqa")
     sub = ap.add_subparsers(required=True)
@@ -184,6 +186,9 @@ def main() -> None:
     g.add_argument("-n", type=int, default=20)
     g.add_argument("--types", nargs="*", choices=DIAGRAM_TYPES)
     g.add_argument("--audience", nargs="*", choices=["engineer", "student"])
+    g.add_argument("--subjects", nargs="*", choices=["technology", *SCHOOL], help="only these subjects")
+    g.add_argument("--styles", nargs="*", type=int, metavar="N",
+                   help="only these question styles, by number in seeds.STYLES (0-based)")
     g.add_argument("--model", default="gemma4:e4b-it-q4_K_M")
     g.add_argument("--judge-model", default=None, help="defaults to --model; a stronger model is better")
     g.add_argument("--embed-model", default="nomic-embed-text")
