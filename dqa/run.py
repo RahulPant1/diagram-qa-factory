@@ -171,6 +171,13 @@ def bench_report(args) -> None:
     br.report(con, items, args.split)
 
 
+def bench_confidence(args) -> None:
+    from . import confidence
+
+    _, con, items = _bench(args)
+    confidence.report(con, items, args.model, args.agree)
+
+
 def bench_scores(args) -> None:
     br, con, items = _bench(args)
     n = br.write_scores(con, items, args.out)
@@ -178,6 +185,7 @@ def bench_scores(args) -> None:
 
 
 def main() -> None:
+    from .bench_run import MODES
     from .seeds import DIAGRAM_TYPES, SCHOOL
 
     ap = argparse.ArgumentParser(prog="dqa")
@@ -228,7 +236,7 @@ def main() -> None:
     bs.add_argument("--model", required=True)
     bs.add_argument("--size", type=int, default=50, help="items per gateway batch")
     bs.add_argument("--batches", type=int, default=1, help="send this many batches, one after another")
-    bs.add_argument("--mode", choices=["image", "code", "hint", "reason"], default="image",
+    bs.add_argument("--mode", choices=list(MODES), default="image",
                     help="show the PNG, the diagram code as text, or the PNG plus a checklist (spot task)")
     bs.add_argument("--task", choices=["read", "spot", "synth"])
     bs.add_argument("--split", choices=["dev", "test"])
@@ -245,6 +253,10 @@ def main() -> None:
         x.add_argument("--gateway", default=gw)
         x.add_argument("--split", choices=["dev", "test"])
         x.set_defaults(fn=fn)
+    cf = sub.add_parser("bench-confidence", help="checked answers, voted confidence and abstaining (point modes)")
+    cf.add_argument("--model", required=True)
+    cf.add_argument("--agree", type=int, default=2, help="answer only when this many replies agree")
+    cf.set_defaults(fn=bench_confidence)
     sc = sub.add_parser("bench-scores", help="write accuracy per model, mode, task, split and type as CSV")
     sc.add_argument("--out", default="results/bench_scores.csv")
     sc.set_defaults(fn=bench_scores)

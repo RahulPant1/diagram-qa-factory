@@ -296,3 +296,31 @@ def test_mistake_labels_use_known_types():
 
     assert len(LABELS) == 60
     assert all(t in TYPES for v in LABELS.values() for t in v.split(","))
+
+
+def test_confidence_checks_and_votes():
+    from dqa import confidence as cf
+
+    item = {"task": "synth", "answer": "A", "options": ["Yes", "No"], "prompt": "q",
+            "code": 'flowchart TD\nA["Mix flour"] --> B["Bake"]', "mistake": 'arrow reversed: "Bake" -> "Mix flour"'}
+    ok = 'Wrong: "Bake" -> "Mix flour"\nAnswer: A'
+    vague = "The flow seems off.\nAnswer: A"
+    made_up = 'Wrong: "Cool down"\nAnswer: A'
+    assert cf.check(item, ok)["valid"] and cf.check(item, ok)["located"]
+    assert not cf.check(item, vague)["valid"] and not cf.check(item, made_up)["valid"]
+    assert cf.grade(item, ok) and not cf.grade(item, vague)
+    fine = item | {"answer": "B", "mistake": None}
+    assert cf.grade(fine, vague)  # an unsupported "faulty" is not a false alarm
+    assert not cf.grade(fine, "no answer here")
+    d = cf.decide(item, [ok, ok, vague])
+    assert d["verdict"] == "A" and d["confidence"] == round(2 / 3, 3) and not d["abstain"]
+    assert cf.decide(item, [ok, vague, "Answer: B"])["abstain"]
+    assert cf.decide(item, [ok, ok, vague], need=3)["abstain"]
+
+
+def test_confidence_reads_prose_and_skips_placeholders():
+    from dqa import confidence as cf
+
+    item = {"task": "synth", "answer": "A", "code": 'flowchart TD\nA["Mix flour"] --> B["Bake"]', "mistake": None}
+    assert cf.named_labels('Wrong: "<exact label>" -> "<exact label>"') == []
+    assert cf.check(item, 'The arrow into "Mix flour" is reversed.\nAnswer: A')["valid"]

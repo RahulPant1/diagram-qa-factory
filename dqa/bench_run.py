@@ -19,9 +19,11 @@ import urllib.request
 from collections import defaultdict
 from pathlib import Path
 
+from . import confidence
 from .bench import grade, prompt_text
 
-MODES = ("image", "code", "hint", "reason")  # PNG; code as text; PNG + checklist; PNG + checklist + room to reason
+# PNG; code as text; PNG + checklist; PNG + checklist + room to reason; PNG + must name the mistake (repeated samples)
+MODES = ("image", "code", "hint", "reason", *confidence.POINT_MODES)
 
 
 # Gateway failures that mean "the model never gave an answer"; anything else (memory, timeout) is retried.
@@ -71,9 +73,12 @@ def send(con, items, gateway, model, mode="image", size=50, task=None, split=Non
         return None
     prompts = []
     for it in chosen:
-        p = {"prompt": prompt_text(it, with_code=(mode == "code"), hint=mode in ("hint", "reason"),
-                                reason=(mode == "reason"))}
-        if mode in ("image", "hint", "reason"):
+        if mode in confidence.POINT_MODES:
+            p = {"prompt": confidence.prompt_text(it)}
+        else:
+            p = {"prompt": prompt_text(it, with_code=(mode == "code"), hint=mode in ("hint", "reason"),
+                                    reason=(mode == "reason"))}
+        if mode != "code":
             p["images"] = [base64.b64encode(Path(it["image"]).read_bytes()).decode()]
         prompts.append(p)
     name = f"dqa-bench {model} {mode} {chosen[0]['id']}..{chosen[-1]['id']} ({len(chosen)})"
@@ -113,7 +118,8 @@ def collect(con, items, gateway, log=print) -> dict:
                                 " WHERE item_id=? AND model=? AND mode=?", (ex["error_code"], secs, *key))
                     counts["no_answer"] = counts.get("no_answer", 0) + 1
                 elif ex["status"] == "completed" and item_id in by_id:
-                    ok = grade(by_id[item_id], ex.get("response") or "")
+                    grader = confidence.grade if mode in confidence.POINT_MODES else grade
+                    ok = grader(by_id[item_id], ex.get("response") or "")
                     con.execute("UPDATE bench_answers SET status='graded', reply=?, correct=?, seconds=?"
                                 " WHERE item_id=? AND model=? AND mode=?", (ex["response"], int(ok), secs, *key))
                     counts["graded"] += 1
